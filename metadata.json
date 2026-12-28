@@ -1,0 +1,6 @@
+{
+  "name": "C.A.R. – Civic Action & Resolution",
+  "description": "Every Complaint Matters. Every Response Counts. Every City Deserves Better. AI-powered municipal civic grievance management platform for Indian cities.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
