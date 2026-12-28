@@ -164,6 +164,194 @@ function canStaffAccessComplaint(
   return true;
 }
 
+const DUP_STOPWORDS = new Set([
+  'the', 'and', 'for', 'with', 'that', 'this', 'from', 'near', 'very', 'here',
+  'there', 'have', 'has', 'are', 'was', 'were', 'not', 'but', 'please', 'help',
+  'issue', 'problem', 'complaint', 'report', 'urgent', 'emergency', 'city', 'area',
+  'road', 'main', 'street', 'hai', 'hain', 'nahi', 'par', 'mein', 'aur', 'kya',
+  'kar', 'ko', 'ka', 'ki', 'ke', 'se', 'me', 'paas', 'bahut', 'ho', 'raha', 'rahi',
+  'है', 'हैं', 'नहीं', 'पर', 'में', 'और', 'क्या', 'को', 'का', 'की', 'के', 'से', 'पास', 'हो', 'रहा', 'रही',
+]);
+
+function tokenizeCivicText(text: string): Set<string> {
+  const cleaned = text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+    .trim();
+  const tokens = new Set<string>();
+  for (const word of cleaned.split(/\s+/)) {
+    if (word.length >= 2 && !DUP_STOPWORDS.has(word)) {
+      tokens.add(word);
+    }
+  }
+  return tokens;
+}
+
+function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 6371;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLng = ((lng2 - lng1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLng / 2) *
+      Math.sin(dLng / 2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+export interface DuplicateMatchItem {
+  id: number;
+  ticketId: string;
+  title: string;
+  category: string;
+  areaColony: string;
+  city: string;
+  status: string;
+  similarityScore: number;
+  reason: string;
+  canOpen: boolean;
+  createdAt: string;
+}
+
+function findLikelyDuplicates(params: {
+  userId: number;
+  userRole: string;
+  title: string;
+  description: string;
+  category: string;
+  departmentId: number | null;
+  city: string;
+  areaColony: string;
+  latitude: number | null;
+  longitude: number | null;
+  candidates: Array<{
+    id: number;
+    citizenId: number;
+    ticketId: string;
+    title: string;
+    description: string;
+    category: string;
+    departmentId: number | null;
+    city: string;
+    areaColony: string;
+    status: string;
+    latitude: number | null;
+    longitude: number | null;
+    createdAt: Date;
+  }>;
+}): DuplicateMatchItem[] {
+  const normTitle = params.title.trim().toLowerCase();
+  const normCity = params.city.trim().toLowerCase();
+  const normArea = params.areaColony.trim().toLowerCase();
+  const draftTokens = tokenizeCivicText(`${params.title} ${params.description}`);
+  const titleTokens = tokenizeCivicText(params.title);
+
+  const matches: DuplicateMatchItem[] = [];
+
+  for (const c of params.candidates) {
+    let score = 0;
+    const reasons: string[] = [];
+
+    const sameCategory = c.category === params.category;
+    const sameDept =
+      params.departmentId != null && c.departmentId != null && c.departmentId === params.departmentId;
+    if (sameCategory) {
+      score += 0.3;
+      reasons.push('same category');
+    } else if (sameDept) {
+      score += 0.15;
+      reasons.push('same department');
+    }
+
+    const candCity = c.city.trim().toLowerCase();
+    const candArea = c.areaColony.trim().toLowerCase();
+    const sameCity = Boolean(normCity) && candCity === normCity;
+    const areaOverlap =
+      Boolean(normArea) &&
+      Boolean(candArea) &&
+      (candArea === normArea || candArea.includes(normArea) || normArea.includes(candArea));
+
+    if (sameCity && areaOverlap) {
+      score += 0.25;
+      reasons.push('same area & city');
+    } else if (sameCity) {
+      score += 0.08;
+    }
+
+    if (
+      params.latitude != null &&
+      params.longitude != null &&
+      c.latitude != null &&
+      c.longitude != null
+    ) {
+      const distKm = haversineKm(params.latitude, params.longitude, c.latitude, c.longitude);
+      if (distKm <= 0.15) {
+        score += 0.3;
+        reasons.push(`within ${Math.round(distKm * 1000)}m`);
+      } else if (distKm <= 0.5) {
+        score += 0.18;
+        reasons.push(`within ${Math.round(distKm * 1000)}m`);
+      }
+    }
+
+    const candNormTitle = c.title.trim().toLowerCase();
+    if (normTitle.length >= 5 && candNormTitle === normTitle) {
+      score += 0.45;
+      reasons.push('exact same title');
+    } else {
+      const candTitleTokens = tokenizeCivicText(c.title);
+      const candTokens = tokenizeCivicText(`${c.title} ${c.description}`);
+      let overlap = 0;
+      for (const tok of draftTokens) {
+        if (candTokens.has(tok)) overlap++;
+      }
+      const unionSize = new Set([...draftTokens, ...candTokens]).size;
+      const jaccard = unionSize > 0 ? overlap / unionSize : 0;
+
+      let titleOverlap = 0;
+      for (const tok of titleTokens) {
+        if (candTitleTokens.has(tok)) titleOverlap++;
+      }
+      const titleRatio =
+        titleTokens.size > 0 && candTitleTokens.size > 0
+          ? titleOverlap / Math.max(Math.min(titleTokens.size, candTitleTokens.size), 1)
+          : 0;
+
+      const textScore = Math.max(jaccard * 0.45, titleRatio * 0.35);
+      if (textScore >= 0.14) {
+        score += textScore;
+        reasons.push('similar description');
+      }
+    }
+
+    // Extra signal: same user repeating the exact same category & area within 24 hours
+    const ageHours = (Date.now() - new Date(c.createdAt).getTime()) / 3600000;
+    if (c.citizenId === params.userId && sameCategory && areaOverlap && ageHours <= 24) {
+      score += 0.15;
+      reasons.push('reported recently by you');
+    }
+
+    if (score >= 0.58) {
+      matches.push({
+        id: c.id,
+        ticketId: c.ticketId,
+        title: c.title,
+        category: c.category,
+        areaColony: c.areaColony,
+        city: c.city,
+        status: c.status,
+        similarityScore: Math.min(0.99, Math.round(score * 100) / 100),
+        reason: reasons.length > 0 ? reasons.join(', ') : 'similar open complaint',
+        canOpen: c.citizenId === params.userId || params.userRole !== 'citizen',
+        createdAt: new Date(c.createdAt).toISOString(),
+      });
+    }
+  }
+
+  return matches.sort((a, b) => b.similarityScore - a.similarityScore).slice(0, 5);
+}
+
 // Helper: notify staff users strictly respecting department scope (for both officers and department commissioners)
 async function notifyRoleUsers(params: {
   roles: Array<'officer' | 'commissioner'>;
@@ -923,6 +1111,7 @@ const createComplaintSchema = z
     priority: z.enum(['low', 'medium', 'high', 'emergency']).optional(),
     isEmergency: z.boolean().optional(),
     suggestedDepartmentCode: z.string().trim().max(16).optional(),
+    confirmDuplicate: z.boolean().optional(),
     attachments: z
       .array(
         z.object({
@@ -1195,6 +1384,54 @@ app.post('/api/complaints', requireAuth, async (req: AuthRequest, res: Response)
         a.city.toLowerCase() === data.city.toLowerCase(),
     );
 
+    const effectiveLat = data.latitude ?? matchedArea?.centerLat ?? null;
+    const effectiveLng = data.longitude ?? matchedArea?.centerLng ?? null;
+
+    // Automatic duplicate detection against open complaints (works deterministically without consuming AI quota)
+    const openCandidates = await db
+      .select({
+        id: complaints.id,
+        citizenId: complaints.citizenId,
+        ticketId: complaints.ticketId,
+        title: complaints.title,
+        description: complaints.description,
+        category: complaints.category,
+        departmentId: complaints.departmentId,
+        city: complaints.city,
+        areaColony: complaints.areaColony,
+        status: complaints.status,
+        latitude: complaints.latitude,
+        longitude: complaints.longitude,
+        createdAt: complaints.createdAt,
+      })
+      .from(complaints)
+      .where(sql`${complaints.status} NOT IN ('Closed')`)
+      .orderBy(desc(complaints.createdAt))
+      .limit(100);
+
+    const duplicateMatches = findLikelyDuplicates({
+      userId: user.id,
+      userRole: user.role,
+      title: data.title,
+      description: data.description,
+      category: data.category,
+      departmentId: matchedDept?.id ?? null,
+      city: data.city,
+      areaColony: data.areaColony,
+      latitude: effectiveLat,
+      longitude: effectiveLng,
+      candidates: openCandidates,
+    });
+
+    if (duplicateMatches.length > 0 && !rawData.confirmDuplicate) {
+      res.status(409).json({
+        code: 'DUPLICATE_DETECTED',
+        error: `Duplicate Detection Error: ${duplicateMatches.length} similar open complaint(s) already exist (${duplicateMatches.map((d) => d.ticketId).join(', ')}). Confirm to submit anyway or stop duplication.`,
+        duplicates: duplicateMatches,
+      });
+      return;
+    }
+
     const [totalCount] = await db.select({ value: count() }).from(complaints);
     const ticketId = generateTicketId(Number(totalCount?.value ?? 0) + 1);
     const slaHours = isEmergency ? 4 : (matchedDept?.slaHours ?? 72);
@@ -1261,6 +1498,25 @@ app.post('/api/complaints', requireAuth, async (req: AuthRequest, res: Response)
       });
     }
 
+    if (duplicateMatches.length > 0 && rawData.confirmDuplicate) {
+      await db.insert(aiClassifications).values({
+        complaintId: created.id,
+        agentType: 'duplicate_detection',
+        resultJson: JSON.stringify({
+          potentialDuplicates: duplicateMatches.map((d) => ({
+            ticketId: d.ticketId,
+            title: d.title,
+            status: d.status,
+            similarityScore: d.similarityScore,
+            reason: d.reason,
+          })),
+          summary: `Citizen confirmed submission despite ${duplicateMatches.length} similar open complaint(s).`,
+          userConfirmedDuplicate: true,
+        }),
+        confidence: duplicateMatches[0]?.similarityScore ?? 0.8,
+      });
+    }
+
     // Citizen confirmation notification
     await db.insert(notifications).values({
       userId: user.id,
@@ -1318,7 +1574,14 @@ app.post('/api/complaints', requireAuth, async (req: AuthRequest, res: Response)
             wardNumber: a.wardNumber,
             city: a.city,
           })),
-          existingComplaints: [],
+          existingComplaints: openCandidates.slice(0, 15).map((c) => ({
+            ticketId: c.ticketId,
+            title: c.title,
+            description: c.description,
+            areaColony: c.areaColony,
+            category: c.category,
+            status: c.status,
+          })),
         });
         await db.insert(aiClassifications).values([
           {
@@ -1338,6 +1601,12 @@ app.post('/api/complaints', requireAuth, async (req: AuthRequest, res: Response)
             agentType: 'location_routing',
             resultJson: JSON.stringify(triage.routing),
             confidence: triage.routing?.confidence ?? 0.9,
+          },
+          {
+            complaintId: created.id,
+            agentType: 'duplicate_detection',
+            resultJson: JSON.stringify(triage.duplicates),
+            confidence: triage.duplicates?.confidence ?? 0.85,
           },
         ]);
       } catch (agentErr) {

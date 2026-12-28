@@ -121,6 +121,22 @@ export function ComplaintForm({
   const [analyzing, setAnalyzing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [duplicateWarning, setDuplicateWarning] = useState<{
+    mode: 'normal' | 'emergency';
+    matches: Array<{
+      id: number;
+      ticketId: string;
+      title: string;
+      category: string;
+      areaColony: string;
+      city: string;
+      status: string;
+      similarityScore: number;
+      reason: string;
+      canOpen: boolean;
+    }>;
+  } | null>(null);
   const [receipt, setReceipt] = useState<{
     complaintId: number;
     ticketId: string;
@@ -232,8 +248,9 @@ export function ComplaintForm({
   };
 
   // Single-click emergency submission straight to Municipal Commissioner & RED Emergency Queue
-  const handleOneTapEmergencySubmit = async () => {
+  const handleOneTapEmergencySubmit = async (confirmDuplicate = false) => {
     setError('');
+    setNotice('');
     setSubmitting(true);
     const chosen = t.emergencyQuick.issues[selectedIssueKey];
     const trimmedNote = quickNote.trim();
@@ -258,11 +275,17 @@ export function ComplaintForm({
           longitude: coords?.lng ?? null,
           priority: 'emergency',
           isEmergency: true,
+          confirmDuplicate,
           attachments,
         }),
       });
       const data = await res.json();
+      if (res.status === 409 && data.code === 'DUPLICATE_DETECTED') {
+        setDuplicateWarning({ mode: 'emergency', matches: data.duplicates ?? [] });
+        return;
+      }
       if (!res.ok) throw new Error(data.error || t.common.noData);
+      setDuplicateWarning(null);
       setReceipt({
         complaintId: data.complaint.id,
         ticketId: data.receipt.ticketId,
@@ -280,9 +303,9 @@ export function ComplaintForm({
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitNormalComplaint = async (confirmDuplicate = false) => {
     setError('');
+    setNotice('');
     setSubmitting(true);
     try {
       const res = await apiFetch('/api/complaints', {
@@ -299,11 +322,17 @@ export function ComplaintForm({
           priority: isEmergencyMode ? 'emergency' : priority,
           isEmergency: isEmergencyMode || priority === 'emergency',
           suggestedDepartmentCode: suggestedDeptCode,
+          confirmDuplicate,
           attachments,
         }),
       });
       const data = await res.json();
+      if (res.status === 409 && data.code === 'DUPLICATE_DETECTED') {
+        setDuplicateWarning({ mode: 'normal', matches: data.duplicates ?? [] });
+        return;
+      }
       if (!res.ok) throw new Error(data.error || t.common.noData);
+      setDuplicateWarning(null);
       setReceipt({
         complaintId: data.complaint.id,
         ticketId: data.receipt.ticketId,
@@ -320,6 +349,85 @@ export function ComplaintForm({
       setSubmitting(false);
     }
   };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitNormalComplaint(false);
+  };
+
+  const DuplicateErrorBanner = duplicateWarning ? (
+    <div className="p-5 rounded-xl border-2 border-amber-500 bg-amber-50 space-y-4">
+      <div className="flex items-start gap-3">
+        <AlertTriangle className="w-6 h-6 text-amber-700 shrink-0 mt-0.5" />
+        <div>
+          <h3 className="text-sm font-bold text-amber-950">{t.form.duplicateAlert.title}</h3>
+          <p className="text-xs text-amber-900 mt-0.5 leading-relaxed">
+            {t.form.duplicateAlert.subtitle}
+          </p>
+        </div>
+      </div>
+
+      <ul className="space-y-2">
+        {duplicateWarning.matches.map((m) => (
+          <li
+            key={m.ticketId}
+            className="p-3 rounded-lg bg-white border border-amber-300 flex flex-wrap items-center justify-between gap-2 text-xs"
+          >
+            <div className="min-w-0">
+              <p className="font-mono font-bold text-[#12265E]">
+                {m.ticketId}{' '}
+                <span className="font-sans font-semibold text-amber-700">
+                  ({Math.round(m.similarityScore * 100)}% {t.form.duplicateAlert.matchLabel})
+                </span>
+              </p>
+              <p className="font-semibold text-slate-800 mt-0.5">{m.title}</p>
+              <p className="text-slate-600 mt-0.5">
+                {m.areaColony}, {m.city} · {t.form.duplicateAlert.statusLabel}:{' '}
+                {t.statuses[m.status] ?? m.status} · {m.reason}
+              </p>
+            </div>
+            {m.canOpen && (
+              <button
+                type="button"
+                onClick={() => onSubmitted(m.id)}
+                className="px-3 py-1.5 text-[11px] font-semibold text-[#1D4ED8] bg-[#1D4ED8]/10 hover:bg-[#1D4ED8]/20 rounded-md cursor-pointer whitespace-nowrap"
+              >
+                {t.form.duplicateAlert.viewExistingBtn}
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+
+      <div className="flex flex-wrap gap-3 pt-1">
+        <button
+          type="button"
+          disabled={submitting}
+          onClick={() => {
+            if (duplicateWarning.mode === 'emergency') {
+              void handleOneTapEmergencySubmit(true);
+            } else {
+              void submitNormalComplaint(true);
+            }
+          }}
+          className="px-4 py-2 text-xs font-bold text-white bg-[#12265E] hover:bg-[#1E3A8A] rounded-lg cursor-pointer disabled:opacity-60"
+        >
+          {submitting ? t.form.submitting : t.form.duplicateAlert.submitAnywayBtn}
+        </button>
+        <button
+          type="button"
+          disabled={submitting}
+          onClick={() => {
+            setDuplicateWarning(null);
+            setNotice(t.form.duplicateAlert.stoppedMsg);
+          }}
+          className="px-4 py-2 text-xs font-bold text-amber-950 bg-white border border-amber-400 hover:bg-amber-100 rounded-lg cursor-pointer"
+        >
+          {t.form.duplicateAlert.stopDuplicateBtn}
+        </button>
+      </div>
+    </div>
+  ) : null;
 
   const localizedReceiptDept = receipt
     ? lang === 'hi'
@@ -435,6 +543,14 @@ export function ComplaintForm({
             {error}
           </div>
         )}
+
+        {notice && (
+          <div className="p-3 rounded-lg bg-[#047857]/5 border border-[#047857]/30 text-xs text-[#047857] font-medium">
+            {notice}
+          </div>
+        )}
+
+        {DuplicateErrorBanner}
 
         <div className="rounded-xl border-2 border-[#DC2626]/30 bg-white p-6 sm:p-8 space-y-6">
           <div>
@@ -569,7 +685,7 @@ export function ComplaintForm({
           <button
             type="button"
             disabled={submitting}
-            onClick={() => void handleOneTapEmergencySubmit()}
+            onClick={() => void handleOneTapEmergencySubmit(false)}
             className="w-full py-4 px-6 text-base font-bold text-white bg-[#DC2626] hover:bg-[#B91C1C] active:scale-[0.99] transition-all rounded-xl shadow-md flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60"
           >
             <AlertTriangle className="w-5 h-5 shrink-0" />
@@ -619,6 +735,14 @@ export function ComplaintForm({
           {error}
         </div>
       )}
+
+      {notice && (
+        <div className="p-3 rounded-lg bg-[#047857]/5 border border-[#047857]/30 text-xs text-[#047857] font-medium">
+          {notice}
+        </div>
+      )}
+
+      {DuplicateErrorBanner}
 
       <form
         onSubmit={handleSubmit}

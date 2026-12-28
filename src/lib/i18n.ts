@@ -265,6 +265,17 @@ export const TRANSLATIONS = {
       submitting: 'Submitting...',
       errNeedDetails: 'Enter a complaint title and brief description before running AI analysis.',
       errFileSize: 'exceeds 1.8 MB limit.',
+      duplicateAlert: {
+        title: 'Duplicate Detection Error',
+        subtitle:
+          'A very similar open complaint already exists. Do you still want to submit this report, or stop duplication?',
+        matchLabel: 'match',
+        statusLabel: 'Status',
+        submitAnywayBtn: 'Submit Anyway',
+        stopDuplicateBtn: 'Stop Duplicate',
+        viewExistingBtn: 'View My Complaint',
+        stoppedMsg: 'Submission stopped to prevent duplicate complaints.',
+      },
     },
     auth: {
       loginTitle: 'Sign in to your account',
@@ -910,6 +921,17 @@ export const TRANSLATIONS = {
       submitting: 'जमा हो रही है...',
       errNeedDetails: 'विश्लेषण चलाने से पहले शीर्षक और संक्षिप्त विवरण लिखें।',
       errFileSize: '1.8 एमबी की सीमा से बड़ा है।',
+      duplicateAlert: {
+        title: 'डुप्लीकेट शिकायत त्रुटि',
+        subtitle:
+          'इससे मिलती-जुलती एक खुली शिकायत पहले से दर्ज है। क्या आप इसे फिर भी जमा करना चाहते हैं या दोहराव रोकना चाहते हैं?',
+        matchLabel: 'मिलान',
+        statusLabel: 'स्थिति',
+        submitAnywayBtn: 'फिर भी जमा करें',
+        stopDuplicateBtn: 'दोहराव रोकें',
+        viewExistingBtn: 'मेरी शिकायत देखें',
+        stoppedMsg: 'दोहराव रोकने के लिए शिकायत जमा करना रद्द कर दिया गया।',
+      },
     },
     auth: {
       loginTitle: 'अपने खाते में साइन इन करें',
@@ -1555,6 +1577,17 @@ export const TRANSLATIONS = {
       submitting: 'Submit ho raha hai...',
       errNeedDetails: 'AI check se pehle title aur short description dalein.',
       errFileSize: '1.8 MB limit se bada hai.',
+      duplicateAlert: {
+        title: 'Duplicate Detection Error',
+        subtitle:
+          'Isse milti-julti ek open complaint pehle se darj hai. Kya aap phir bhi submit karna chahte hain ya duplication rokna chahte hain?',
+        matchLabel: 'match',
+        statusLabel: 'Status',
+        submitAnywayBtn: 'Phir Bhi Submit Karein',
+        stopDuplicateBtn: 'Duplication Rokein',
+        viewExistingBtn: 'Meri Complaint Dekhein',
+        stoppedMsg: 'Duplication rokne ke liye submission cancel kar diya gaya.',
+      },
     },
     auth: {
       loginTitle: 'Apne account mein sign in karein',
